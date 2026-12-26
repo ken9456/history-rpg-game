@@ -36,24 +36,25 @@ class VoyageEngine{
  heading(){const s=this.s,t=this.target();if(!t)return ['west','south'];const dx=t.x-s.x,dy=t.y-s.y;const out=[];if(dx)out.push(dx<0?'west':'east');if(dy)out.push(dy<0?'north':'south');return out.length?out:['south'];}
  detectRoute(){const s=this.s;if(s.route)return false;const h=this.port('lisbon');let route=null;if(s.x<=h.x-3)route='west';else if(s.y>=h.y+4)route='east';if(!route)return false;s.route=route;s.lastProgressDay=s.days;this.scene(route+'_departure');this.log('航向帶來的新故事',route==='west'?'你實際向西航行，開始橫渡大西洋的故事。':'你實際沿非洲向南航行，開始通往印度的故事。');return true;}
  checkDeadline(){const s=this.s;if(s.finished)return false;if(s.days>35){this.finish(false,'noProgress');return true;}return false;}
- afterSailing(){if(this.checkArrival()||this.checkCrisis()||this.checkDeadline())return;const s=this.s;if((s.step-s.lastSupplyStep>=8||s.food<=6)&&s.step-s.lastSupplyWarning>=6){s.lastSupplyWarning=s.step;this.notice('supply');}}
+ afterSailing(){if(this.checkArrival()||this.checkCrisis()||this.checkDeadline())return;const s=this.s;if(s.food<=6&&s.step-s.lastSupplyWarning>=12){s.lastSupplyWarning=s.step;}}
+
  tick(seconds){const s=this.s;if(!s||s.classroomClosed||s.pending?.type==='report')return;const n=clamp(Math.floor(seconds),0,10);s.classroomSeconds+=n;if(!s.finished)s.elapsed+=n;if(s.classroomSeconds>=1440&&!s.finished){s.pending=null;this.finish(true,'classroom');return true;}if(s.classroomSeconds>=s.classroomLimit){s.classroomClosed=true;if(!s.finished){s.pending=null;this.finish(true,'classroom');}s.pending={type:'report'};this.log('課堂時間到，保存本次成果','30分鐘課堂模式已結算。未讀史實可在成果頁重看；閱讀時間不影響綜合分數。');this.commit();return true;}return false;}
 
  scene(key,after='sail',extra={}){this.s.pending={type:'scene',key,frame:0,after,...extra};}
  nextScene(){const p=this.s.pending;if(p?.type!=='scene')return false;const scene=this.content.scenes[p.key];if(!scene)return false;if(p.frame<scene.frames.length-1){p.frame++;this.commit();return true;}if(scene.choices?.length)return false;this.finishScene();return true;}
  skipScene(){const p=this.s.pending;if(p?.type!=='scene'||!this.s.sceneRead.includes(p.key))return false;p.frame=this.content.scenes[p.key].frames.length-1;this.commit();return true;}
  sceneChoice(i){const p=this.s.pending;if(p?.type!=='scene')return;const scene=this.content.scenes[p.key];if(p.frame!==scene.frames.length-1)return;const c=scene.choices?.[i];if(!c)return;this.effects(c.effects);this.s.decisions.push({day:this.s.days,title:scene.title,choice:c.text,method:c.tag||'story'});this.log(scene.title,c.text+(c.hint?'；'+c.hint:''));if(c.tag==='inquiry')this.s.inquiries=unique([...this.s.inquiries,'prologue']);this.finishScene();}
- finishScene(){const p=this.s.pending;if(p?.type!=='scene')return;const s=this.s,scene=this.content.scenes[p.key];s.sceneRead=unique([...s.sceneRead,p.key]);if(scene.historyId)s.historySeen=unique([...s.historySeen,scene.historyId]);s.pending=null;
+ finishScene(){const p=this.s.pending;if(p?.type!=='scene')return;const s=this.s,scene=this.content.scenes[p.key];s.sceneRead=unique([...s.sceneRead,p.key]);if(scene.historyId)s.historySeen=unique([...s.historySeen,scene.historyId]);if(p.key==='magellan'){s.flags.magellan=true;s.lessonUnlocks=unique([...s.lessonUnlocks,'magellan']);}s.pending=null;
   if(p.after==='depart')this.notice('bearing');
   else if(p.after==='milestone'){s.stage++;s.flags[p.milestone]=true;s.lastProgressDay=s.days;s.lessonUnlocks=unique([...s.lessonUnlocks,p.key]);if(['cape','india','caribbean'].includes(p.key))s.historySeen=unique([...s.historySeen,{cape:'dias',india:'gama',caribbean:'columbus'}[p.key]]);this.log('完成航程章節',scene.title);if(s.stage>=this.targets().length){this.finish(false);}}
-  else if(p.after==='review')s.pending={type:'review'};
+  else if(p.after==='review')s.pending={type:'report'};
   else if(p.after==='report')s.pending={type:'report'};
   else if(p.after==='epilogue')this.nextEpilogue();
-  else if(p.after==='extension_start')s.pending={type:'extension',stage:0};
+  else if(p.after==='extension_start')s.pending={type:'report'};
   if(!s.pending&&!s.finished)this.afterSailing();this.commit();
  }
- continueReview(){if(this.s.pending?.type!=='review')return;this.s.epilogueQueue=['dias','columbus','gama'].filter(id=>!this.s.historySeen.includes(id));this.nextEpilogue();this.commit();}
- nextEpilogue(){const id=this.s.epilogueQueue.shift();if(id)this.scene('history_'+id,'epilogue');else this.startExtension();}
+ continueReview(){if(this.s.pending?.type!=='review')return;this.s.epilogueQueue=[];this.s.pending={type:'report'};this.commit();}
+ nextEpilogue(){this.s.epilogueQueue=[];this.s.pending={type:'report'};}
  replayHistory(id){if(!this.s.finished||!['dias','columbus','gama','magellan'].includes(id))return;this.scene(id==='magellan'?'magellan':'history_'+id,'report');this.commit();}
 
  chooseRoute(){return false;}
@@ -61,7 +62,7 @@ class VoyageEngine{
   s.x=x;s.y=y;s.step++;if(s.step%4===0)s.days++;s.trail.push({x,y});if(s.step%2===0)this.effects({food:-1});if(s.step%6===0)this.effects({morale:-1});if(s.food<=4&&s.step%2===0)this.effects({morale:-1});this.map.reveal(s,x,y);
   for(const p of this.map.ports){if(Math.abs(p.x-x)+Math.abs(p.y-y)<=1){if(!s.discovered.includes(p.id)){s.discovered.push(p.id);this.log('發現地點：'+p.name,p.fact||'');}if(['home','port','goal'].includes(p.type)){const changed=p.id!==s.lastPassed.id;s.lastPassed={id:p.id,x,y,trailIndex:s.trail.length-1};if(changed)this.log('記下退航補給點',p.name+'：即使尚未補給，船隊已經過這個地點。');}}}
   if(!this.detectRoute()&&!this.checkArrival()&&!this.checkCrisis()&&!this.checkDeadline()){
-   if((s.step-s.lastSupplyStep>=8||s.food<=6)&&s.step-s.lastSupplyWarning>=6){s.lastSupplyWarning=s.step;this.notice('supply');}
+   if(s.food<=6&&s.step-s.lastSupplyWarning>=12){s.lastSupplyWarning=s.step;}
    else if(s.step>=s.eventNext){s.eventNext=s.step+5;const common=['wind','ration','sail','bird','calm','chart','disease','quarrel','current','rain','reef','hope','light'];if(s.route==='east'&&s.stage>2)common.push('merchant');const pool=common.filter(k=>!s.eventSeen.includes(k));if(pool.length)this.startEvent(pool[Math.floor(this.rand()*pool.length)]);}
   }
   this.commit();return {ok:true};
@@ -177,14 +178,14 @@ class VoyageEngine{
   s.finished=true;s.returned=!complete;s.endReason=reason;s.pending=null;s.ending=forced?'ordinary':returned?'return':s.improvements.length>=2&&s.setbacks.length>=2?'scholar':s.cards.length>=8&&s.resolved.length>=4?'legend':'captain';
   s.result={cards:[...s.cards],places:[...s.discovered],resolved:[...s.resolved],improvements:[...s.improvements],days:s.days,steps:s.step,completed:complete};this.log('航程結局',this.endingName());this.scene('ending_'+s.ending,'review');this.commit();return true;
  }
- endingName(){return {legend:'傳奇探索家',return:'勇敢的歸航者',scholar:'求知的航海家',captain:'遠航船長',ordinary:'平凡的航海家'}[this.s.ending]||'自由探索中';}
+ endingName(){return {legend:'傳奇探索家',return:'勇敢的歸航者',scholar:'求知的航海家',captain:'傳奇船長',ordinary:'平凡的航海家'}[this.s.ending]||'自由探索中';}
  score(){const s=this.s,r=s.result;const cards=r?r.cards:s.cards,places=r?r.places:s.discovered,resolved=r?r.resolved:s.resolved,improvements=r?r.improvements:s.improvements;return Math.min(100,(s.finished&&!s.returned?30:s.finished?15:0)+Math.min(25,cards.length*2)+Math.min(20,places.length*2)+Math.min(15,resolved.length*3)+Math.min(10,improvements.length*5));}
 
- startExtension(){if(!this.s.finished||this.s.pending?.type==='scene')return;this.s.extension={supply:8,crew:8,choices:[]};this.scene('magellan','extension_start');this.commit();}
- extensionChoice(i){const s=this.s,p=s.pending;if(p?.type!=='extension'||![0,1].includes(i))return;const e=s.extension;if(p.stage===0){if(i===0){e.supply-=2;e.crew-=1;}else{e.supply-=1;e.crew-=3;}e.choices.push(i===0?'先觀察海峽，分段探索':'為節省補給冒險加速');p.stage=1;}else{if(i===0){e.supply-=2;e.crew+=1;}else{e.supply-=1;e.crew-=2;}e.choices.push(i===0?'重新分配食物，照顧疲倦同伴':'維持趕路，承受更大疲勞');s.flags.magellan=true;s.historySeen=unique([...s.historySeen,'magellan']);s.lessonUnlocks=unique([...s.lessonUnlocks,'magellan']);s.pending={type:'extensionReport'};this.log('環球篇：航海抉擇',e.choices.join('；')+'。資源數字屬模擬，不能改變歷史人物的命運。');}this.commit();}
- closeExtension(){if(['extensionReport'].includes(this.s.pending?.type)){this.s.pending={type:'report'};this.commit();}}
+ startExtension(){this.replayHistory('magellan');}
+ extensionChoice(){if(this.s.finished){this.s.pending={type:'report'};this.commit();}}
+ closeExtension(){if(this.s.finished){this.s.pending={type:'report'};this.commit();}}
  serialize(){return JSON.stringify({format:'unknown-seas-rpg',version:20,state:this.s});}
- load(input){const raw=typeof input==='string'?JSON.parse(input):input;const s=this.migrate(raw?.format==='unknown-seas-rpg'?raw.state:raw);this.validate(s);this.s=JSON.parse(JSON.stringify(s));this.commit();return this.s;}
+ load(input){const raw=typeof input==='string'?JSON.parse(input):input;const s=this.migrate(raw?.format==='unknown-seas-rpg'?raw.state:raw);this.validate(s);if(s.finished&&['review','extension','extensionReport'].includes(s.pending?.type))s.pending={type:'report'};if(s.finished&&s.pending?.after==='extension_start')s.pending.after='report';if(s.pending?.type==='notice'&&s.pending.kind==='supply')s.pending=null;this.s=JSON.parse(JSON.stringify(s));this.commit();return this.s;}
  migrate(input){
   const s=JSON.parse(JSON.stringify(input));if(s?.version!==10)return s;
   s.version=20;s.avatar=0;const mapping=s.route==='west'?[1,3,5,6]:[2,4,5,6];s.stage=s.route?mapping[s.stage]:0;s.days=Math.max(1,Math.ceil(s.days/4));s.lastSupplyStep=0;s.lastSupplyWarning=-20;s.lastProgressDay=s.days;s.historySeen=[];s.epilogueQueue=[];s.endReason=null;s.classroomSeconds=Math.min(s.elapsed,1700);s.classroomLimit=1800;s.classroomClosed=false;s.result=null;
